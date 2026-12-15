@@ -229,6 +229,43 @@ public final class KNNVectorValuesFactory {
      * @param knnVectorsReader {@link KnnVectorsReader}
      * @return {@link KNNVectorValues}
      */
+    /**
+     * Same as {@link #getVectorValues(FieldInfo, DocValuesProducer, KnnVectorsReader)}, but when {@code useNativeIndexVectors}
+     * is set, reads float vectors from the native engine index if it supports returning them (see
+     * {@link NativeEngines990KnnVectorsReader#getNativeIndexSourceFloatVectorValues}), instead of the flat vectors.
+     *
+     * @param fieldInfo {@link FieldInfo}
+     * @param docValuesProducer {@link DocValuesProducer}
+     * @param knnVectorsReader {@link KnnVectorsReader} of the segment, usually a per-field reader
+     * @param useNativeIndexVectors whether to prefer the vectors of the native engine index
+     * @return {@link KNNVectorValues}
+     */
+    public static <T> KNNVectorValues<T> getVectorValues(
+        final FieldInfo fieldInfo,
+        final DocValuesProducer docValuesProducer,
+        final KnnVectorsReader knnVectorsReader,
+        final boolean useNativeIndexVectors
+    ) throws IOException {
+        if (useNativeIndexVectors
+            && fieldInfo.hasVectorValues()
+            && fieldInfo.getVectorEncoding() == VectorEncoding.FLOAT32
+            && knnVectorsReader != null) {
+            final KnnVectorsReader fieldReader = knnVectorsReader instanceof PerFieldKnnVectorsFormat.FieldsReader fieldsReader
+                ? fieldsReader.getFieldReader(fieldInfo.getName())
+                : knnVectorsReader;
+            if (fieldReader instanceof NativeEngines990KnnVectorsReader nativeReader) {
+                final FloatVectorValues nativeIndexVectors = nativeReader.getNativeIndexSourceFloatVectorValues(fieldInfo.getName());
+                if (nativeIndexVectors != null) {
+                    return getVectorValues(
+                        extractVectorDataType(fieldInfo),
+                        new KNNVectorValuesIterator.DocIdsIteratorValues(nativeIndexVectors)
+                    );
+                }
+            }
+        }
+        return getVectorValues(fieldInfo, docValuesProducer, knnVectorsReader);
+    }
+
     public static <T> KNNVectorValues<T> getVectorValues(
         final FieldInfo fieldInfo,
         final DocValuesProducer docValuesProducer,

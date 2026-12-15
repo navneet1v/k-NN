@@ -56,7 +56,7 @@ public class FaissIdMapIndex extends FaissBinaryIndex implements FaissHNSWProvid
         } else {
             readBinaryCommonHeader(input);
         }
-        final FaissIndex nestedIndex = FaissIndex.load(input);
+        final FaissIndex nestedIndex = FaissIndex.load(input, loadMode);
 
         if (nestedIndex instanceof AbstractFaissHNSWIndex || nestedIndex instanceof FaissBinaryHnswIndex) {
             this.nestedIndex = nestedIndex;
@@ -73,7 +73,12 @@ public class FaissIdMapIndex extends FaissBinaryIndex implements FaissHNSWProvid
         // Lucene document id.
         // Another case is parent-child nested case. In which, this mapping table will map internal vector id to parent document id.
         // NOTE : If the mapping is an identity function that maps `i` to `i`, then the reader will be null.
-        idMappingReader = MonotonicIntegerSequenceEncoder.encode(numElements, input);
+        // The mapping isn't decoded when loading vectors only; callers then map ordinals to documents themselves.
+        if (loadMode == FaissLoadMode.VECTORS_ONLY) {
+            input.seek(input.getFilePointer() + (long) numElements * Long.BYTES);
+        } else {
+            idMappingReader = MonotonicIntegerSequenceEncoder.encode(numElements, input);
+        }
     }
 
     @Override

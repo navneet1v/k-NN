@@ -32,12 +32,19 @@ import java.io.IOException;
  * <p>{@link #scorer(float[])} hands the unwrapped delegate to the {@link FlatVectorsScorer}, so the scorer sees the
  * same values the memory-optimized searcher scores during ANN search (for example, memory-mapped FP16 or BF16 codes
  * scored with native SIMD).
+ *
+ * <p>An optional ordinal source can also be supplied: the flat vectors of the same field and segment. When present, it
+ * provides the iterator (unless an override iterator is given), the ordinal to document mapping and the accepted ordinals,
+ * instead of the delegate. This is needed when the delegate comes from a FAISS index loaded with
+ * {@link FaissLoadMode#VECTORS_ONLY}, whose id mapping isn't loaded. The FAISS internal vector id equals the flat vectors'
+ * ordinal, and both must hold the same number of vectors.
  */
 public class FaissScorableFloatVectorValues extends FloatVectorValues implements HasIndexSlice {
     private final FloatVectorValues delegate;
     private final FlatVectorsScorer flatVectorsScorer;
     private final VectorSimilarityFunction similarityFunction;
     private final DocIndexIterator overrideIterator;
+    private final FloatVectorValues ordinalSource;
 
     public FaissScorableFloatVectorValues(
         final FloatVectorValues delegate,
@@ -45,13 +52,41 @@ public class FaissScorableFloatVectorValues extends FloatVectorValues implements
         final VectorSimilarityFunction similarityFunction,
         final DocIndexIterator overrideIterator
     ) {
+        this(delegate, flatVectorsScorer, similarityFunction, overrideIterator, null);
+    }
+
+    /**
+     * @param ordinalSource flat vectors of the same field and segment providing the iterator, the ordinal to document mapping
+     *                      and the accepted ordinals, or null to take them from the delegate
+     */
+    public FaissScorableFloatVectorValues(
+        final FloatVectorValues delegate,
+        final FlatVectorsScorer flatVectorsScorer,
+        final VectorSimilarityFunction similarityFunction,
+        final DocIndexIterator overrideIterator,
+        final FloatVectorValues ordinalSource
+    ) {
         if (delegate == null) {
             throw new IllegalArgumentException("delegate must not be null");
+        }
+        if (ordinalSource != null && (ordinalSource.size() != delegate.size() || ordinalSource.dimension() != delegate.dimension())) {
+            throw new IllegalArgumentException(
+                "FAISS vectors [size="
+                    + delegate.size()
+                    + ", dimension="
+                    + delegate.dimension()
+                    + "] don't match the ordinal source [size="
+                    + ordinalSource.size()
+                    + ", dimension="
+                    + ordinalSource.dimension()
+                    + "]"
+            );
         }
         this.delegate = delegate;
         this.flatVectorsScorer = flatVectorsScorer;
         this.similarityFunction = similarityFunction;
         this.overrideIterator = overrideIterator;
+        this.ordinalSource = ordinalSource;
     }
 
     // ---- RandomAccessVectorValues ----
@@ -73,17 +108,23 @@ public class FaissScorableFloatVectorValues extends FloatVectorValues implements
 
     @Override
     public int ordToDoc(int ord) {
-        return delegate.ordToDoc(ord);
+        return ordinalSource != null ? ordinalSource.ordToDoc(ord) : delegate.ordToDoc(ord);
     }
 
     @Override
     public Bits getAcceptOrds(Bits acceptDocs) {
-        return delegate.getAcceptOrds(acceptDocs);
+        return ordinalSource != null ? ordinalSource.getAcceptOrds(acceptDocs) : delegate.getAcceptOrds(acceptDocs);
     }
 
     @Override
     public FaissScorableFloatVectorValues copy() throws IOException {
-        return new FaissScorableFloatVectorValues(delegate.copy(), flatVectorsScorer, similarityFunction, overrideIterator);
+        return new FaissScorableFloatVectorValues(
+            delegate.copy(),
+            flatVectorsScorer,
+            similarityFunction,
+            overrideIterator,
+            ordinalSource != null ? ordinalSource.copy() : null
+        );
     }
 
     @Override
@@ -106,7 +147,7 @@ public class FaissScorableFloatVectorValues extends FloatVectorValues implements
         if (overrideIterator != null) {
             return overrideIterator;
         }
-        return delegate.iterator();
+        return ordinalSource != null ? ordinalSource.iterator() : delegate.iterator();
     }
 
     // ---- Scorer ----

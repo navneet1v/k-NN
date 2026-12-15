@@ -54,7 +54,8 @@ public class DerivedSourceVectorTransformer {
             PerFieldDerivedVectorTransformer perFieldDerivedVectorTransformer = PerFieldDerivedVectorTransformerFactory.create(
                 derivedFieldInfo.fieldInfo(),
                 derivedFieldInfo.isNested(),
-                derivedSourceReaders
+                derivedSourceReaders,
+                derivedFieldInfo.useNativeIndexVectors()
             );
             perFieldDerivedVectorTransformers.put(derivedFieldInfo.name(), perFieldDerivedVectorTransformer);
         }

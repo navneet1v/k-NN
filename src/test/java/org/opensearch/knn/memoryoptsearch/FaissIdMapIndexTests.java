@@ -261,7 +261,7 @@ public class FaissIdMapIndexTests extends KNNTestCase {
         try (MockedStatic<FaissIndex> mockStaticFaissIndex = mockStatic(FaissIndex.class)) {
             // Nested index
             final FaissHNSWIndex nestedIndex = mock(FaissHNSWIndex.class);
-            mockStaticFaissIndex.when(() -> FaissIndex.load(any())).thenReturn(nestedIndex);
+            mockStaticFaissIndex.when(() -> FaissIndex.load(any(), any())).thenReturn(nestedIndex);
 
             // Byte vectors
             final Bits mockBitsFromByteVectors = mock(Bits.class);

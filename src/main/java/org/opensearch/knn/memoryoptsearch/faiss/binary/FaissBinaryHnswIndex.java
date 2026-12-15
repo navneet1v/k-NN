@@ -53,10 +53,11 @@ public class FaissBinaryHnswIndex extends FaissBinaryIndex implements FaissHNSWP
         readBinaryCommonHeader(input);
 
         // Partial load HNSW graph
+        faissHnsw.setLoadMode(loadMode);
         faissHnsw.load(input, getTotalNumberOfVectors());
 
         // Partial load storage
-        final FaissIndex maybeEmptyStorage = FaissIndex.load(input);
+        final FaissIndex maybeEmptyStorage = FaissIndex.load(input, loadMode);
         if (FaissEmptyIndex.isEmptyIndex(maybeEmptyStorage) == false) {
             storage = FaissIndexLoadUtils.toBinaryIndex(maybeEmptyStorage);
         }

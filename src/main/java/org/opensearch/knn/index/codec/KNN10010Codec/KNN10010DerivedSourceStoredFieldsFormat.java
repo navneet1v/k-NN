@@ -21,10 +21,13 @@ import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.IOContext;
 import org.opensearch.common.Nullable;
 import org.opensearch.index.mapper.MapperService;
+import org.opensearch.knn.common.FieldInfoExtractor;
 import org.opensearch.knn.index.codec.derivedsource.DerivedFieldInfo;
 import org.opensearch.knn.index.codec.derivedsource.DerivedSourceReaders;
 import org.opensearch.knn.index.codec.derivedsource.DerivedSourceReadersSupplier;
 import org.opensearch.knn.index.codec.derivedsource.DerivedSourceSegmentAttributeParser;
+import org.opensearch.knn.index.engine.faiss.FaissFP16Util;
+import org.opensearch.knn.index.mapper.KNNVectorFieldType;
 import org.opensearch.knn.index.util.IndexUtil;
 
 import java.io.IOException;
@@ -87,7 +90,28 @@ public class KNN10010DerivedSourceStoredFieldsFormat extends StoredFieldsFormat 
         if (fieldInfo == null) {
             return;
         }
-        derivedFieldInfos.add(new DerivedFieldInfo(fieldInfo, isNested));
+        derivedFieldInfos.add(new DerivedFieldInfo(fieldInfo, isNested, useNativeIndexVectors(fieldInfo)));
+    }
+
+    /**
+     * With memory-optimized search, approximate search keeps the native engine index file in the page cache, so derived source
+     * reads the vectors from it instead of from the flat vectors, which nothing else reads on those nodes. Fields with an fp16
+     * encoder that clips to the fp16 range keep reading the flat vectors.
+     */
+    private boolean useNativeIndexVectors(final FieldInfo fieldInfo) {
+        return mapperService != null
+            && FieldInfoExtractor.isMemoryOptimizedSearchField(fieldInfo, mapperService, mapperService.index().getName())
+            && isFP16ClipEnabled(fieldInfo) == false;
+    }
+
+    private boolean isFP16ClipEnabled(final FieldInfo fieldInfo) {
+        if (mapperService.fieldType(fieldInfo.getName()) instanceof KNNVectorFieldType knnFieldType) {
+            return knnFieldType.getKnnMappingConfig()
+                .getKnnMethodContext()
+                .map(methodContext -> FaissFP16Util.isFaissSQClipToFP16RangeEnabled(methodContext.getMethodComponentContext()))
+                .orElse(false);
+        }
+        return false;
     }
 
     @VisibleForTesting

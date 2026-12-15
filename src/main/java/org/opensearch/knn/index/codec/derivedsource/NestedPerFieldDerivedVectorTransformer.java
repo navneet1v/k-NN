@@ -15,6 +15,7 @@ public class NestedPerFieldDerivedVectorTransformer extends AbstractPerFieldDeri
 
     private final FieldInfo childFieldInfo;
     private final DerivedSourceReaders derivedSourceReaders;
+    private final boolean useNativeIndexVectors;
     private KNNVectorValues<?> vectorValues;
 
     /**
@@ -23,8 +24,22 @@ public class NestedPerFieldDerivedVectorTransformer extends AbstractPerFieldDeri
      * @param derivedSourceReaders Readers for access segment info
      */
     public NestedPerFieldDerivedVectorTransformer(FieldInfo childFieldInfo, DerivedSourceReaders derivedSourceReaders) {
+        this(childFieldInfo, derivedSourceReaders, false);
+    }
+
+    /**
+     * @param childFieldInfo FieldInfo of the child field
+     * @param derivedSourceReaders Readers for access segment info
+     * @param useNativeIndexVectors whether to read the vectors from the native engine index when it supports it
+     */
+    public NestedPerFieldDerivedVectorTransformer(
+        FieldInfo childFieldInfo,
+        DerivedSourceReaders derivedSourceReaders,
+        boolean useNativeIndexVectors
+    ) {
         this.childFieldInfo = childFieldInfo;
         this.derivedSourceReaders = derivedSourceReaders;
+        this.useNativeIndexVectors = useNativeIndexVectors;
     }
 
     @Override
@@ -47,7 +62,8 @@ public class NestedPerFieldDerivedVectorTransformer extends AbstractPerFieldDeri
         vectorValues = KNNVectorValuesFactory.getVectorValues(
             childFieldInfo,
             derivedSourceReaders.getDocValuesProducer(),
-            derivedSourceReaders.getKnnVectorsReader()
+            derivedSourceReaders.getKnnVectorsReader(),
+            useNativeIndexVectors
         );
         vectorValues.advance(offset);
     }

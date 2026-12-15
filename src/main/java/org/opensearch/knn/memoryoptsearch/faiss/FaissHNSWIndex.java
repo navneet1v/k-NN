@@ -46,10 +46,11 @@ public class FaissHNSWIndex extends AbstractFaissHNSWIndex {
         readCommonHeader(input);
 
         // Partial load HNSW graph
+        faissHnsw.setLoadMode(loadMode);
         faissHnsw.load(input, getTotalNumberOfVectors());
 
         // Partial load flat vector storage
-        flatVectors = FaissIndex.load(input);
+        flatVectors = FaissIndex.load(input, loadMode);
     }
 
     @Override

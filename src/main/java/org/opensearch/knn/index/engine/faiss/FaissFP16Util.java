@@ -116,7 +116,7 @@ public class FaissFP16Util {
      * @param methodComponentContext MethodComponentContext
      * @return boolean value of "clip" parameter
      */
-    static boolean isFaissSQClipToFP16RangeEnabled(MethodComponentContext methodComponentContext) {
+    public static boolean isFaissSQClipToFP16RangeEnabled(MethodComponentContext methodComponentContext) {
         MethodComponentContext encoderContext = extractEncoderMethodComponentContext(methodComponentContext);
         if (encoderContext == null) {
             return false;

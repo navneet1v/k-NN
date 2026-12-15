@@ -73,6 +73,7 @@ public class FaissHNSWCagraIndex extends AbstractFaissHNSWIndex {
 
         // Partial load HNSW graph
         final FaissCagraHNSW cagraHnsw = (FaissCagraHNSW) faissHnsw;
+        cagraHnsw.setLoadMode(loadMode);
         cagraHnsw.load(input, getTotalNumberOfVectors(), baseLevelOnly);
         cagraHnsw.setNumBaseLevelSearchEntryPoints(numBaseLevelSearchEntryPoint);
 
@@ -80,7 +81,7 @@ public class FaissHNSWCagraIndex extends AbstractFaissHNSWIndex {
         // When IO_FLAG_SKIP_STORAGE was used (e.g., skip_stored_vectors remote build for SQ 1-bit),
         // Faiss writes a "null" section and FaissIndex.load returns FaissEmptyIndex.
         // FaissFlatIndexFactory will replace it with the real flat storage after loading.
-        flatVectors = FaissIndex.load(input);
+        flatVectors = FaissIndex.load(input, loadMode);
     }
 
     @Override

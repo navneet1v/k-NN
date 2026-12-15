@@ -6,6 +6,7 @@
 package org.opensearch.knn.memoryoptsearch.faiss;
 
 import lombok.Getter;
+import lombok.Setter;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.util.packed.DirectMonotonicReader;
 
@@ -26,6 +27,9 @@ public class FaissHNSW {
     // offsets[i]:offset[i+1] gives all the neighbors for vector i
     // Offset to be added to cumNumberNeighborPerLevel[level] to get the actual start offset of neighbor list.
     private DirectMonotonicReader offsetsReader = null;
+    // With FaissLoadMode.VECTORS_ONLY, the offsets are skipped and offsetsReader stays null.
+    @Setter
+    private FaissLoadMode loadMode = FaissLoadMode.FULL;
     // Neighbor list storage.
     private FaissSection neighbors;
     // levels[i] = the maximum levels of `i`th vector + 1.
@@ -72,10 +76,14 @@ public class FaissHNSW {
         // Maximum levels per each vector
         levels = new FaissSection(input, Integer.BYTES);
 
-        // Load `offsets` into memory.
+        // Load `offsets` into memory. They're only needed to traverse the graph, so they're skipped when loading vectors only.
         size = input.readLong();
-        offsetsReader = MonotonicIntegerSequenceEncoder.encode(Math.toIntExact(size), input, false);
-        Objects.requireNonNull(offsetsReader);
+        if (loadMode == FaissLoadMode.VECTORS_ONLY) {
+            input.seek(input.getFilePointer() + size * Long.BYTES);
+        } else {
+            offsetsReader = MonotonicIntegerSequenceEncoder.encode(Math.toIntExact(size), input, false);
+            Objects.requireNonNull(offsetsReader);
+        }
 
         // Mark neighbor list section.
         neighbors = new FaissSection(input, Integer.BYTES);

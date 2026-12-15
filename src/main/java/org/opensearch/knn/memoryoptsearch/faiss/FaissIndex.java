@@ -38,6 +38,8 @@ public abstract class FaissIndex {
     // Space type used to index vectors in this index.
     @Setter
     protected SpaceType spaceType;
+    // How much of the index was loaded, see {@link FaissLoadMode}. Nested indices are loaded with the same mode.
+    protected FaissLoadMode loadMode = FaissLoadMode.FULL;
 
     public FaissIndex(final String indexType) {
         this.indexType = indexType;
@@ -58,11 +60,24 @@ public abstract class FaissIndex {
      * @throws IOException
      */
     public static FaissIndex load(IndexInput input) throws IOException {
+        return load(input, FaissLoadMode.FULL);
+    }
+
+    /**
+     * Same as {@link #load(IndexInput)}, reading only as much of the index as {@code loadMode} needs.
+     *
+     * @param input Input stream to a FAISS index
+     * @param loadMode How much of the index to load
+     * @return Top level {@link FaissIndex}, or {@link FaissEmptyIndex#INSTANCE} if a "null" section is encountered.
+     * @throws IOException
+     */
+    public static FaissIndex load(IndexInput input, FaissLoadMode loadMode) throws IOException {
         final String indexType = FaissIndexLoadUtils.readIndexType(input);
         if (NULL_INDEX_TYPE.equals(indexType)) {
             return FaissEmptyIndex.INSTANCE;
         }
         final FaissIndex faissIndex = IndexTypeToFaissIndexMapping.getFaissIndex(indexType);
+        faissIndex.loadMode = loadMode;
         faissIndex.doLoad(input);
         return faissIndex;
     }

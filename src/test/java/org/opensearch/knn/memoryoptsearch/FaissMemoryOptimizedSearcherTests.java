@@ -24,6 +24,7 @@ import org.apache.lucene.index.DocValuesType;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.IndexOptions;
+import org.apache.lucene.index.FloatVectorValues;
 import org.apache.lucene.index.KnnVectorValues;
 import org.apache.lucene.index.SegmentInfo;
 import org.apache.lucene.index.SegmentReadState;
@@ -745,6 +746,146 @@ public class FaissMemoryOptimizedSearcherTests extends KNNTestCase {
             testingSpec.quantizationConfig != null && testingSpec.quantizationConfig.enableADC,
             testingSpec.scoreTolerance
         );
+    }
+
+    public void testNativeIndexSourceVectors_whenFloat32FlatStorage_thenOriginalVectors() {
+        final TestingSpec testingSpec = new TestingSpec(
+            VectorDataType.FLOAT,
+            FLOAT_HNSW_INDEX_DESCRIPTION,
+            -10,
+            10,
+            FLOAT32_ENCODER_PARAMETERS
+        );
+        for (final IndexingType indexingType : IndexingType.values()) {
+            doTestNativeIndexSourceVectors(testingSpec, indexingType, true, false);
+        }
+    }
+
+    public void testNativeIndexSourceVectors_whenFloat16Storage_thenFloat16RoundedVectors() {
+        final TestingSpec testingSpec = new TestingSpec(
+            VectorDataType.FLOAT,
+            FLOAT16_HNSW_INDEX_DESCRIPTION,
+            -10,
+            10,
+            FLOAT16_ENCODER_PARAMETERS
+        );
+        for (final IndexingType indexingType : IndexingType.values()) {
+            doTestNativeIndexSourceVectors(testingSpec, indexingType, true, true);
+        }
+    }
+
+    public void testNativeIndexSourceVectors_whenFloat16StorageWithNIOFSDirectory_thenFloat16RoundedVectors() {
+        final TestingSpec testingSpec = new TestingSpec(
+            VectorDataType.FLOAT,
+            FLOAT16_HNSW_INDEX_DESCRIPTION,
+            -10,
+            10,
+            FLOAT16_ENCODER_PARAMETERS
+        );
+        testingSpec.directoryClass = NIOFSDirectory.class;
+        doTestNativeIndexSourceVectors(testingSpec, IndexingType.SPARSE, true, true);
+    }
+
+    public void testNativeIndexSourceVectors_whenByteField_thenNull() {
+        final TestingSpec testingSpec = new TestingSpec(
+            VectorDataType.BYTE,
+            BYTE_HNSW_INDEX_DESCRIPTION,
+            -128,
+            127,
+            EMTPY_ENCODER_PARAMETERS
+        );
+        doTestNativeIndexSourceVectors(testingSpec, IndexingType.DENSE, false, false);
+    }
+
+    /**
+     * Builds a FAISS index and the flat vectors of one segment, and checks the vectors returned by
+     * {@link NativeEngines990KnnVectorsReader#getNativeIndexSourceFloatVectorValues}: for every document with a vector, the
+     * iterator, the ordinal to document mapping and the vector must match the indexed vector, rounded to fp16 when the index
+     * stores fp16.
+     */
+    @SneakyThrows
+    private void doTestNativeIndexSourceVectors(
+        final TestingSpec testingSpec,
+        final IndexingType indexingType,
+        final boolean expectSupported,
+        final boolean expectFloat16Rounding
+    ) {
+        final BuildInfo buildInfo = buildFaissIndex(testingSpec, TOTAL_NUM_DOCS_IN_SEGMENT, indexingType, SpaceType.L2);
+        final FieldInfo vectorField = KNNCodecTestUtil.FieldInfoBuilder.builder(TARGET_FIELD)
+            .addAttribute(KNNVectorFieldMapper.KNN_FIELD, "true")
+            .addAttribute(KNNConstants.KNN_ENGINE, KNNEngine.FAISS.getName())
+            .addAttribute(KNNConstants.SPACE_TYPE, SpaceType.L2.getValue())
+            .addAttribute(KNNConstants.VECTOR_DATA_TYPE_FIELD, testingSpec.dataType.getValue())
+            .vectorEncoding(testingSpec.dataType == VectorDataType.BYTE ? VectorEncoding.BYTE : VectorEncoding.FLOAT32)
+            .build();
+        final FieldInfos fieldInfos = new FieldInfos(new FieldInfo[] { vectorField });
+        final SegmentInfo segmentInfo = mock(SegmentInfo.class);
+        when(segmentInfo.getUseCompoundFile()).thenReturn(false);
+        when(segmentInfo.files()).thenReturn(Set.of(buildInfo.faissIndexFile));
+        when(segmentInfo.getId()).thenReturn("LuceneOnFaiss".getBytes());
+        when(segmentInfo.getVersion()).thenReturn(org.apache.lucene.util.Version.LATEST);
+
+        try (
+            final Directory directory = (Directory) testingSpec.directoryClass.getConstructor(Path.class).newInstance(buildInfo.tempDirPath)
+        ) {
+            final SegmentInfo flatSegInfo = new SegmentInfo(
+                directory,
+                Version.LATEST,
+                Version.LATEST,
+                "_flat",
+                buildInfo.documentIds.isEmpty() ? 0 : buildInfo.documentIds.getLast() + 1,
+                false,
+                false,
+                null,
+                Collections.emptyMap(),
+                StringHelper.randomId(),
+                Collections.emptyMap(),
+                null
+            );
+            final FieldInfo flatFieldInfo = createFlatVectorFieldInfo(vectorField, testingSpec.dataType, SpaceType.L2);
+            final FieldInfos flatFieldInfos = new FieldInfos(new FieldInfo[] { flatFieldInfo });
+            writeFlatVectors(directory, flatSegInfo, flatFieldInfos, flatFieldInfo, buildInfo, testingSpec.dataType);
+            final FlatVectorsReader flatVectorsReader = new Lucene99FlatVectorsFormat(new PrefetchableFlatVectorScorer(SCORER))
+                .fieldsReader(new SegmentReadState(directory, flatSegInfo, flatFieldInfos, IOContext.DEFAULT));
+            final SegmentReadState readState = new SegmentReadState(directory, segmentInfo, fieldInfos, IOContext.DEFAULT);
+            try (NativeEngines990KnnVectorsReader reader = new NativeEngines990KnnVectorsReader(readState, flatVectorsReader)) {
+                final FloatVectorValues values = reader.getNativeIndexSourceFloatVectorValues(TARGET_FIELD);
+                if (expectSupported == false) {
+                    assertNull(values);
+                    return;
+                }
+                assertNotNull(values);
+                // A second call reuses the vectors only index.
+                assertNotNull(reader.getNativeIndexSourceFloatVectorValues(TARGET_FIELD));
+
+                final KnnVectorValues.DocIndexIterator iterator = values.iterator();
+                final List<Integer> expectedDocs = new ArrayList<>();
+                for (int doc = 0; doc < buildInfo.vectors.floatVectors.size(); doc++) {
+                    if (buildInfo.vectors.floatVectors.get(doc) != null) {
+                        expectedDocs.add(doc);
+                    }
+                }
+                int count = 0;
+                for (int doc = iterator.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = iterator.nextDoc()) {
+                    assertEquals(indexingType + ": doc at position " + count, (int) expectedDocs.get(count), doc);
+                    final int ord = iterator.index();
+                    assertEquals(indexingType + ": ordToDoc of " + ord, doc, values.ordToDoc(ord));
+                    final float[] indexed = buildInfo.vectors.floatVectors.get(doc);
+                    final float[] expected = expectFloat16Rounding ? roundToFloat16(indexed) : indexed;
+                    assertArrayEquals(indexingType + ": vector of doc " + doc, expected, values.vectorValue(ord), 0.0f);
+                    ++count;
+                }
+                assertEquals(indexingType + ": number of vectors", expectedDocs.size(), count);
+            }
+        }
+    }
+
+    private static float[] roundToFloat16(final float[] vector) {
+        final float[] rounded = new float[vector.length];
+        for (int i = 0; i < vector.length; i++) {
+            rounded[i] = Float.float16ToFloat(Float.floatToFloat16(vector[i]));
+        }
+        return rounded;
     }
 
     @SneakyThrows

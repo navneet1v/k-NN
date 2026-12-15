@@ -305,6 +305,51 @@ public class KNNVectorValuesFactoryTests extends KNNTestCase {
         assertNull(KNNVectorValuesFactory.getNativeIndexVectorValues(mockFloatFieldInfo(), mockSegmentReader(nativeReader)));
     }
 
+    @SneakyThrows
+    public void testGetVectorValuesForSource_whenUseNativeIndexVectors_thenNativeIndexVectors() {
+        final NativeEngines990KnnVectorsReader nativeReader = Mockito.mock(NativeEngines990KnnVectorsReader.class);
+        Mockito.when(nativeReader.getNativeIndexSourceFloatVectorValues(FIELD_NAME))
+            .thenReturn(FloatVectorValues.fromFloats(List.of(new float[] { 1.0f, 2.0f }), 2));
+        final PerFieldKnnVectorsFormat.FieldsReader fieldsReader = Mockito.mock(PerFieldKnnVectorsFormat.FieldsReader.class);
+        Mockito.when(fieldsReader.getFieldReader(FIELD_NAME)).thenReturn(nativeReader);
+
+        final KNNVectorValues<float[]> values = KNNVectorValuesFactory.getVectorValues(mockFloatFieldInfo(), null, fieldsReader, true);
+
+        assertEquals(0, values.nextDoc());
+        assertArrayEquals(new float[] { 1.0f, 2.0f }, values.getVector(), 0.0f);
+        Mockito.verify(fieldsReader, never()).getFloatVectorValues(FIELD_NAME);
+    }
+
+    @SneakyThrows
+    public void testGetVectorValuesForSource_whenNativeIndexVectorsUnavailable_thenFlatVectors() {
+        final NativeEngines990KnnVectorsReader nativeReader = Mockito.mock(NativeEngines990KnnVectorsReader.class);
+        Mockito.when(nativeReader.getNativeIndexSourceFloatVectorValues(FIELD_NAME)).thenReturn(null);
+        final PerFieldKnnVectorsFormat.FieldsReader fieldsReader = Mockito.mock(PerFieldKnnVectorsFormat.FieldsReader.class);
+        Mockito.when(fieldsReader.getFieldReader(FIELD_NAME)).thenReturn(nativeReader);
+        Mockito.when(fieldsReader.getFloatVectorValues(FIELD_NAME))
+            .thenReturn(FloatVectorValues.fromFloats(List.of(new float[] { 3.0f, 4.0f }), 2));
+
+        final KNNVectorValues<float[]> values = KNNVectorValuesFactory.getVectorValues(mockFloatFieldInfo(), null, fieldsReader, true);
+
+        assertEquals(0, values.nextDoc());
+        assertArrayEquals(new float[] { 3.0f, 4.0f }, values.getVector(), 0.0f);
+    }
+
+    @SneakyThrows
+    public void testGetVectorValuesForSource_whenNotUseNativeIndexVectors_thenFlatVectors() {
+        final NativeEngines990KnnVectorsReader nativeReader = Mockito.mock(NativeEngines990KnnVectorsReader.class);
+        final PerFieldKnnVectorsFormat.FieldsReader fieldsReader = Mockito.mock(PerFieldKnnVectorsFormat.FieldsReader.class);
+        Mockito.when(fieldsReader.getFieldReader(FIELD_NAME)).thenReturn(nativeReader);
+        Mockito.when(fieldsReader.getFloatVectorValues(FIELD_NAME))
+            .thenReturn(FloatVectorValues.fromFloats(List.of(new float[] { 3.0f, 4.0f }), 2));
+
+        final KNNVectorValues<float[]> values = KNNVectorValuesFactory.getVectorValues(mockFloatFieldInfo(), null, fieldsReader, false);
+
+        assertEquals(0, values.nextDoc());
+        assertArrayEquals(new float[] { 3.0f, 4.0f }, values.getVector(), 0.0f);
+        Mockito.verify(nativeReader, never()).getNativeIndexSourceFloatVectorValues(FIELD_NAME);
+    }
+
     private static FieldInfo mockFloatFieldInfo() {
         final FieldInfo fieldInfo = Mockito.mock(FieldInfo.class);
         Mockito.when(fieldInfo.getName()).thenReturn(FIELD_NAME);

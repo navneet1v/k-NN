@@ -12,6 +12,7 @@ import org.apache.lucene.index.KnnVectorValues;
 import org.apache.lucene.index.VectorSimilarityFunction;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.VectorScorer;
+import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.hnsw.RandomVectorScorer;
 import org.mockito.ArgumentCaptor;
 import org.opensearch.knn.KNNTestCase;
@@ -139,6 +140,69 @@ public class FaissScorableFloatVectorValuesTests extends KNNTestCase {
         );
 
         assertSame(expectedScorer, wrapper.rescorer(target));
+    }
+
+    @SneakyThrows
+    public void testOrdinalSource_thenIteratorAndOrdinalMappingComeFromIt() {
+        final FloatVectorValues ordinalSource = mock(FloatVectorValues.class);
+        when(ordinalSource.size()).thenReturn(VECTORS.size());
+        when(ordinalSource.dimension()).thenReturn(DIMENSION);
+        when(ordinalSource.ordToDoc(1)).thenReturn(7);
+        final Bits acceptOrds = mock(Bits.class);
+        final Bits acceptDocs = mock(Bits.class);
+        when(ordinalSource.getAcceptOrds(acceptDocs)).thenReturn(acceptOrds);
+        final KnnVectorValues.DocIndexIterator sourceIterator = mock(KnnVectorValues.DocIndexIterator.class);
+        when(ordinalSource.iterator()).thenReturn(sourceIterator);
+        final FloatVectorValues sourceCopy = mock(FloatVectorValues.class);
+        when(sourceCopy.size()).thenReturn(VECTORS.size());
+        when(sourceCopy.dimension()).thenReturn(DIMENSION);
+        when(ordinalSource.copy()).thenReturn(sourceCopy);
+
+        final FaissScorableFloatVectorValues wrapper = new FaissScorableFloatVectorValues(
+            FloatVectorValues.fromFloats(VECTORS, DIMENSION),
+            mock(FlatVectorsScorer.class),
+            VectorSimilarityFunction.EUCLIDEAN,
+            null,
+            ordinalSource
+        );
+
+        // Vectors still come from the delegate.
+        assertArrayEquals(VECTORS.get(1), wrapper.vectorValue(1), 0.0f);
+        assertEquals(7, wrapper.ordToDoc(1));
+        assertSame(acceptOrds, wrapper.getAcceptOrds(acceptDocs));
+        assertSame(sourceIterator, wrapper.iterator());
+        // A copy keeps an independent copy of the ordinal source.
+        wrapper.copy();
+        verify(ordinalSource).copy();
+    }
+
+    public void testOrdinalSource_whenOverrideIterator_thenOverrideIteratorWins() {
+        final FloatVectorValues ordinalSource = FloatVectorValues.fromFloats(VECTORS, DIMENSION);
+        final KnnVectorValues.DocIndexIterator overrideIterator = mock(KnnVectorValues.DocIndexIterator.class);
+
+        final FaissScorableFloatVectorValues wrapper = new FaissScorableFloatVectorValues(
+            FloatVectorValues.fromFloats(VECTORS, DIMENSION),
+            mock(FlatVectorsScorer.class),
+            VectorSimilarityFunction.EUCLIDEAN,
+            overrideIterator,
+            ordinalSource
+        );
+
+        assertSame(overrideIterator, wrapper.iterator());
+    }
+
+    public void testOrdinalSource_whenShapeDiffers_thenThrows() {
+        final FloatVectorValues fewerVectors = FloatVectorValues.fromFloats(VECTORS.subList(0, 2), DIMENSION);
+        expectThrows(
+            IllegalArgumentException.class,
+            () -> new FaissScorableFloatVectorValues(
+                FloatVectorValues.fromFloats(VECTORS, DIMENSION),
+                mock(FlatVectorsScorer.class),
+                VectorSimilarityFunction.EUCLIDEAN,
+                null,
+                fewerVectors
+            )
+        );
     }
 
     private static FaissScorableFloatVectorValues createWrapper(

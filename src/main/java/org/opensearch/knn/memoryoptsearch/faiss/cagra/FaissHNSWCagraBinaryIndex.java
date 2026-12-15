@@ -39,7 +39,8 @@ public class FaissHNSWCagraBinaryIndex extends FaissBinaryHnswIndex {
         final FaissCagraHNSW cagraHnsw = (FaissCagraHNSW) faissHnsw;
         cagraHnsw.setNumBaseLevelSearchEntryPoints(numBaseLevelSearchEntryPoint);
 
+        cagraHnsw.setLoadMode(loadMode);
         cagraHnsw.load(input, getTotalNumberOfVectors(), baseLevelOnly);
-        storage = FaissIndexLoadUtils.toBinaryIndex(FaissIndex.load(input));
+        storage = FaissIndexLoadUtils.toBinaryIndex(FaissIndex.load(input, loadMode));
     }
 }

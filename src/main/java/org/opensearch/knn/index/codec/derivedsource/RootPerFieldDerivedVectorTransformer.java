@@ -25,11 +25,23 @@ public class RootPerFieldDerivedVectorTransformer extends AbstractPerFieldDerive
      * @param derivedSourceReaders {@link DerivedSourceReaders} instance
      */
     public RootPerFieldDerivedVectorTransformer(FieldInfo fieldInfo, DerivedSourceReaders derivedSourceReaders) {
+        this(fieldInfo, derivedSourceReaders, false);
+    }
+
+    /**
+     * @param useNativeIndexVectors whether to read the vectors from the native engine index when it supports it
+     */
+    public RootPerFieldDerivedVectorTransformer(
+        FieldInfo fieldInfo,
+        DerivedSourceReaders derivedSourceReaders,
+        boolean useNativeIndexVectors
+    ) {
         this.fieldInfo = fieldInfo;
         this.vectorValuesSupplier = () -> KNNVectorValuesFactory.getVectorValues(
             fieldInfo,
             derivedSourceReaders.getDocValuesProducer(),
-            derivedSourceReaders.getKnnVectorsReader()
+            derivedSourceReaders.getKnnVectorsReader(),
+            useNativeIndexVectors
         );
     }
 

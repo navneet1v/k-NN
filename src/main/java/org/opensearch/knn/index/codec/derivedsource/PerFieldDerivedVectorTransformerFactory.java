@@ -21,13 +21,26 @@ public class PerFieldDerivedVectorTransformerFactory {
         boolean isNested,
         DerivedSourceReaders derivedSourceReaders
     ) {
+        return create(fieldInfo, isNested, derivedSourceReaders, false);
+    }
+
+    /**
+     * Same as {@link #create(FieldInfo, boolean, DerivedSourceReaders)}, reading the vectors from the native engine index when
+     * {@code useNativeIndexVectors} is set and the index supports it.
+     */
+    public static PerFieldDerivedVectorTransformer create(
+        FieldInfo fieldInfo,
+        boolean isNested,
+        DerivedSourceReaders derivedSourceReaders,
+        boolean useNativeIndexVectors
+    ) {
         // Nested case
         if (isNested) {
-            return new NestedPerFieldDerivedVectorTransformer(fieldInfo, derivedSourceReaders);
+            return new NestedPerFieldDerivedVectorTransformer(fieldInfo, derivedSourceReaders, useNativeIndexVectors);
         }
 
         // Non-nested case
-        return new RootPerFieldDerivedVectorTransformer(fieldInfo, derivedSourceReaders);
+        return new RootPerFieldDerivedVectorTransformer(fieldInfo, derivedSourceReaders, useNativeIndexVectors);
     }
 
 }

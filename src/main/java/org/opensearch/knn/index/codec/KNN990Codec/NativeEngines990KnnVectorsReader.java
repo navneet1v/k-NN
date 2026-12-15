@@ -25,6 +25,16 @@ import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.search.TotalHits;
 import org.apache.lucene.util.Bits;
+import org.apache.lucene.index.KnnVectorValues;
+import org.apache.lucene.store.IndexInput;
+import org.apache.lucene.util.IOUtils;
+import org.opensearch.knn.common.FieldInfoExtractor;
+import org.opensearch.knn.index.engine.KNNEngine;
+import org.opensearch.knn.memoryoptsearch.faiss.FaissIndex;
+import org.opensearch.knn.memoryoptsearch.faiss.FaissLoadMode;
+import org.opensearch.knn.memoryoptsearch.faiss.FaissSourceVectors;
+import org.opensearch.knn.memoryoptsearch.faiss.FaissScorableFloatVectorValues;
+import org.opensearch.knn.memoryoptsearch.faiss.UnsupportedFaissIndexException;
 import org.opensearch.common.UUIDs;
 import org.opensearch.knn.index.codec.nativeindex.AbstractNativeEnginesKnnVectorsReader;
 import org.opensearch.knn.index.codec.util.KNNCodecUtil;
@@ -38,10 +48,13 @@ import org.opensearch.knn.quantization.models.quantizationState.QuantizationStat
 import org.opensearch.knn.quantization.models.quantizationState.QuantizationStateReadConfig;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.opensearch.knn.common.FieldInfoExtractor.hasQuantizationConfig;
 
@@ -54,6 +67,12 @@ public class NativeEngines990KnnVectorsReader extends AbstractNativeEnginesKnnVe
 
     private Map<String, String> quantizationStateCacheKeyPerField;
     private final List<String> cacheKeys;
+    // FAISS indices loaded with FaissLoadMode.VECTORS_ONLY to read the stored vectors for returning them to the user, per field.
+    // Loaded lazily; empty when the field's native index storage isn't supported (see FaissSourceVectors).
+    private final Map<String, Optional<VectorsOnlyIndex>> vectorsOnlyIndices = new ConcurrentHashMap<>();
+
+    private record VectorsOnlyIndex(IndexInput input, FaissIndex faissIndex) {
+    }
 
     public NativeEngines990KnnVectorsReader(final SegmentReadState state, final FlatVectorsReader flatVectorsReader) {
         super(state, flatVectorsReader);
@@ -192,6 +211,10 @@ public class NativeEngines990KnnVectorsReader extends AbstractNativeEnginesKnnVe
         // To close Reader and Vector Searcher
         super.close();
 
+        // Close the inputs of the vectors only indices.
+        IOUtils.close(vectorsOnlyIndices.values().stream().flatMap(Optional::stream).map(VectorsOnlyIndex::input).toList());
+        vectorsOnlyIndices.clear();
+
         // Clean up quantized state cache.
         if (quantizationStateCacheKeyPerField != null) {
             final QuantizationStateCacheManager quantizationStateCacheManager = QuantizationStateCacheManager.getInstance();
@@ -281,6 +304,83 @@ public class NativeEngines990KnnVectorsReader extends AbstractNativeEnginesKnnVe
         }
         final VectorSearcher vectorSearcher = loadMemoryOptimizedSearcherIfRequired(fieldInfo);
         return vectorSearcher != null ? vectorSearcher.getFloatVectorValues(getFloatVectorValues(field).iterator()) : null;
+    }
+
+    /**
+     * Returns the float vectors of the given field read from its native engine index, for returning them to the user in
+     * place of the flat vectors, for example when deriving {@code _source}. Supported when the index stores fp32 flat
+     * vectors, which are exactly the indexed values, or fp16 vectors (2x compression), which are the indexed values rounded
+     * to fp16 (see {@link FaissSourceVectors}).
+     *
+     * <p>The vectors are read through a FAISS index loaded with {@link FaissLoadMode#VECTORS_ONLY}, so neither the graph nor
+     * the id mapping is loaded, and the flat vectors provide the iterator and the ordinal to document mapping.
+     *
+     * @param field the vector field name
+     * @return the native index float vectors, or null if not supported, in which case callers should use
+     *         {@link #getFloatVectorValues(String)}
+     * @throws IOException if an I/O error occurs
+     */
+    public FloatVectorValues getNativeIndexSourceFloatVectorValues(final String field) throws IOException {
+        final FieldInfo fieldInfo = fieldInfos.fieldInfo(field);
+        if (fieldInfo == null || fieldInfo.getVectorEncoding() != VectorEncoding.FLOAT32) {
+            return null;
+        }
+        final VectorsOnlyIndex vectorsOnlyIndex = getVectorsOnlyIndex(fieldInfo);
+        if (vectorsOnlyIndex == null) {
+            return null;
+        }
+        final FloatVectorValues flatVectors = flatVectorsReader.getFloatVectorValues(field);
+        final FloatVectorValues nativeIndexVectors = vectorsOnlyIndex.faissIndex().getFloatValues(vectorsOnlyIndex.input().clone());
+        if (flatVectors == null || hasSameShape(nativeIndexVectors, flatVectors) == false) {
+            return null;
+        }
+        return new FaissScorableFloatVectorValues(
+            nativeIndexVectors,
+            flatVectorsReader.getFlatVectorScorer(field),
+            fieldInfo.getVectorSimilarityFunction(),
+            null,
+            flatVectors
+        );
+    }
+
+    private static boolean hasSameShape(final KnnVectorValues nativeIndexVectors, final KnnVectorValues flatVectors) {
+        return nativeIndexVectors.size() == flatVectors.size() && nativeIndexVectors.dimension() == flatVectors.dimension();
+    }
+
+    /**
+     * Returns the vectors only FAISS index of the field, loading it on first use, or null if the field has no FAISS index
+     * file in this segment, is quantized, or its index storage isn't supported (see {@link FaissSourceVectors}).
+     */
+    private VectorsOnlyIndex getVectorsOnlyIndex(final FieldInfo fieldInfo) {
+        if (hasQuantizationConfig(fieldInfo) || FieldInfoExtractor.extractKNNEngine(fieldInfo) != KNNEngine.FAISS) {
+            return null;
+        }
+        final String fileName = KNNCodecUtil.getNativeEngineFileFromFieldInfo(fieldInfo, segmentReadState.segmentInfo);
+        if (fileName == null) {
+            return null;
+        }
+        return vectorsOnlyIndices.computeIfAbsent(fieldInfo.getName(), field -> loadVectorsOnlyIndex(fieldInfo, fileName)).orElse(null);
+    }
+
+    private Optional<VectorsOnlyIndex> loadVectorsOnlyIndex(final FieldInfo fieldInfo, final String fileName) {
+        IndexInput input = null;
+        try {
+            input = segmentReadState.directory.openInput(fileName, ioContext);
+            final FaissIndex faissIndex = FaissIndex.load(input, FaissLoadMode.VECTORS_ONLY);
+            if (FaissSourceVectors.isSupported(faissIndex, FieldInfoExtractor.extractVectorDataType(fieldInfo))) {
+                final VectorsOnlyIndex vectorsOnlyIndex = new VectorsOnlyIndex(input, faissIndex);
+                input = null;
+                return Optional.of(vectorsOnlyIndex);
+            }
+            return Optional.empty();
+        } catch (UnsupportedFaissIndexException e) {
+            log.debug("FAISS index [{}] of field [{}] can't be loaded for its vectors: {}", fileName, fieldInfo.getName(), e.getMessage());
+            return Optional.empty();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            IOUtils.closeWhileHandlingException(input);
+        }
     }
 
     /**
