@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.opensearch.knn.generate.DocumentsGenerator.FILTER_ID_NO_MOD;
 
@@ -147,6 +148,63 @@ public class Documents {
     ) {
         assert (dataType == VectorDataType.BYTE || dataType == VectorDataType.BINARY);
         return prepareAnswerSet(vector, similarityFunction, doFiltering, isRadial, topK);
+    }
+
+    /**
+     * Returns a copy whose vectors are rounded to fp16, the way a half_float field stores them, so brute force scores match
+     * what the index scores. The document JSON strings are unchanged.
+     */
+    public Documents withVectorsRoundedToFloat16() {
+        final List<List<float[]>> rounded = new ArrayList<>(vectors.size());
+        for (final List<float[]> docVectors : vectors) {
+            final List<float[]> roundedDocVectors = new ArrayList<>(docVectors.size());
+            for (final float[] vector : docVectors) {
+                final float[] roundedVector = new float[vector.length];
+                for (int i = 0; i < vector.length; i++) {
+                    roundedVector[i] = Float.float16ToFloat(Float.floatToFloat16(vector[i]));
+                }
+                roundedDocVectors.add(roundedVector);
+            }
+            rounded.add(roundedDocVectors);
+        }
+        return new Documents(documents, rounded);
+    }
+
+    /**
+     * Strict validation for exact search, which must return exactly the true top-k. Requires the answer set to be prepared
+     * with {@code topK <= 0}, so it holds the score of every candidate document. Checks that:
+     * <ul>
+     *   <li>the number of hits is min(k, number of candidates);</li>
+     *   <li>every hit passes the filter and is a candidate;</li>
+     *   <li>every hit's score equals its brute force score;</li>
+     *   <li>the hit at rank i has the i-th best brute force score. Comparing scores rather than ids keeps this tie safe.</li>
+     * </ul>
+     *
+     * @param results            search hits, in response order
+     * @param k                  the k (and size) of the query
+     * @param relativeTolerance  allowed relative score error, for floating point summation order differences between the
+     *                           index and the brute force; for half_float, prepare the answer set on
+     *                           {@link #withVectorsRoundedToFloat16()}
+     */
+    public void validateExactSearchResponse(final List<Result> results, final int k, final float relativeTolerance) {
+        final List<Float> expectedTopScores = expectedAns.values().stream().sorted(Collections.reverseOrder()).limit(k).toList();
+        assertEquals("number of hits", expectedTopScores.size(), results.size());
+        for (int rank = 0; rank < results.size(); rank++) {
+            final Result result = results.get(rank);
+            if (doFiltering) {
+                assertEquals("filter of " + result.id, "filter-0", result.filterId);
+            }
+            final Float expectedScore = expectedAns.get(result.id);
+            assertNotNull(result.id + " is not a candidate document", expectedScore);
+            assertEquals("score of " + result.id, expectedScore, result.score, relativeTolerance * Math.max(1.0f, Math.abs(expectedScore)));
+            final float expectedScoreAtRank = expectedTopScores.get(rank);
+            assertEquals(
+                "score at rank " + rank,
+                expectedScoreAtRank,
+                result.score,
+                relativeTolerance * Math.max(1.0f, Math.abs(expectedScoreAtRank))
+            );
+        }
     }
 
     public void validateResponse(final List<Result> results, final IndexingType indexingType, final Mode mode, boolean doFiltering) {

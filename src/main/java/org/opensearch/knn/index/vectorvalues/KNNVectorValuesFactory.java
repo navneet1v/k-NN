@@ -190,8 +190,8 @@ public final class KNNVectorValuesFactory {
     }
 
     /**
-     * Returns the float vectors of the given field as stored in its native engine index (for example FP16 codes in a FAISS
-     * file), scored the same way as approximate search, or null if the segment can't provide them. Callers should fall back
+     * Returns the vectors of the given field as stored in its native engine index (for example FP16 or byte codes, or binary
+     * codes, in a FAISS file), scored the same way as approximate search, or null if the segment can't provide them. Callers should fall back
      * to {@link #getVectorValues(FieldInfo, LeafReader)} when null is returned.
      *
      * @param fieldInfo {@link FieldInfo}
@@ -201,7 +201,7 @@ public final class KNNVectorValuesFactory {
      */
     public static <T> KNNVectorValues<T> getNativeIndexVectorValues(final FieldInfo fieldInfo, final LeafReader leafReader)
         throws IOException {
-        if (fieldInfo.hasVectorValues() == false || fieldInfo.getVectorEncoding() != VectorEncoding.FLOAT32) {
+        if (fieldInfo.hasVectorValues() == false) {
             return null;
         }
         final SegmentReader segmentReader = LeafReaderUtil.tryGetSegmentReader(leafReader);
@@ -211,13 +211,16 @@ public final class KNNVectorValuesFactory {
         if (!(fieldsReader.getFieldReader(fieldInfo.getName()) instanceof NativeEngines990KnnVectorsReader nativeReader)) {
             return null;
         }
-        final FloatVectorValues floatVectorValues = nativeReader.getNativeIndexFloatVectorValues(fieldInfo.getName());
-        if (floatVectorValues == null) {
+        final KnnVectorValues nativeIndexValues = switch (fieldInfo.getVectorEncoding()) {
+            case FLOAT32 -> nativeReader.getNativeIndexFloatVectorValues(fieldInfo.getName());
+            case BYTE -> nativeReader.getNativeIndexByteVectorValues(fieldInfo.getName());
+        };
+        if (nativeIndexValues == null) {
             return null;
         }
         return getVectorValues(
             FieldInfoExtractor.extractVectorDataType(fieldInfo),
-            new KNNVectorValuesIterator.DocIdsIteratorValues(floatVectorValues)
+            new KNNVectorValuesIterator.DocIdsIteratorValues(nativeIndexValues)
         );
     }
 

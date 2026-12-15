@@ -6,6 +6,7 @@
 package org.opensearch.knn.memoryoptsearch;
 
 import org.opensearch.knn.index.KNNVectorSimilarityFunction;
+import org.opensearch.knn.index.SpaceType;
 import org.opensearch.knn.index.VectorDataType;
 
 public class FaissCagra2HnswByteIndexTests extends AbstractFaissCagraHnswIndexTests {
@@ -16,6 +17,14 @@ public class FaissCagra2HnswByteIndexTests extends AbstractFaissCagraHnswIndexTe
 
         // ANN search test
         doTestKNNSearch(false, VectorDataType.BYTE, KNNVectorSimilarityFunction.MAXIMUM_INNER_PRODUCT);
+    }
+
+    public void testExactSearchVectorsScoreLikeApproximateSearch() {
+        doTestExactSearchByteVectorsScoreLikeApproximateSearch(
+            KNNVectorSimilarityFunction.MAXIMUM_INNER_PRODUCT,
+            SpaceType.INNER_PRODUCT,
+            768
+        );
     }
 
     public void testLoadVectors() {

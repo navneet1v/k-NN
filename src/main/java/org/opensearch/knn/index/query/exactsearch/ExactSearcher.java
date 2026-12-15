@@ -366,7 +366,7 @@ public class ExactSearcher {
 
         if (VectorDataType.BINARY == vectorDataType) {
             return VectorScorers.createScorer(
-                iteratorValues,
+                firstPassIteratorValues(reader, fieldInfo, context, scorerMode, null, iteratorValues),
                 context.getByteQueryVector(),
                 scorerMode,
                 spaceType,
@@ -378,7 +378,7 @@ public class ExactSearcher {
 
         if (VectorDataType.BYTE == vectorDataType) {
             return VectorScorers.createScorer(
-                iteratorValues,
+                firstPassIteratorValues(reader, fieldInfo, context, scorerMode, null, iteratorValues),
                 context.getByteQueryVector(),
                 scorerMode,
                 spaceType,
@@ -393,7 +393,7 @@ public class ExactSearcher {
 
         if (quantizationInfo == null || scorerMode == VectorScorerMode.RESCORE) {
             return VectorScorers.createScorer(
-                floatIteratorValues(reader, fieldInfo, context, scorerMode, quantizationInfo, iteratorValues),
+                firstPassIteratorValues(reader, fieldInfo, context, scorerMode, quantizationInfo, iteratorValues),
                 context.getFloatQueryVector(),
                 scorerMode,
                 spaceType,
@@ -435,12 +435,12 @@ public class ExactSearcher {
     }
 
     /**
-     * Picks the float vectors to score. With memory-optimized search, the first pass ({@link VectorScorerMode#SCORE}) of a
-     * field without quantization scores the vectors stored in the native engine index (for example FP16 codes in the FAISS
-     * file, which approximate search already reads), instead of reading the full precision flat vectors. Rescoring, and
-     * segments without a native engine index, use the full precision flat vectors.
+     * Picks the vectors to score. With memory-optimized search, the first pass ({@link VectorScorerMode#SCORE}) of a field
+     * without quantization scores the vectors stored in the native engine index (for example FP16 or byte codes, or binary
+     * codes in the FAISS file, which approximate search already reads), instead of reading the flat vectors. Rescoring, and
+     * segments without a native engine index, use the flat vectors.
      */
-    private static KNNVectorValuesIterator.DocIdsIteratorValues floatIteratorValues(
+    private static KNNVectorValuesIterator.DocIdsIteratorValues firstPassIteratorValues(
         final LeafReader reader,
         final FieldInfo fieldInfo,
         final ExactSearcherContext context,

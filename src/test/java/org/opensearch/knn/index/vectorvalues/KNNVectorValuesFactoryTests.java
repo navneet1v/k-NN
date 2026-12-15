@@ -13,6 +13,7 @@ import org.apache.lucene.index.FloatVectorValues;
 import org.apache.lucene.codecs.perfield.PerFieldKnnVectorsFormat;
 import org.apache.lucene.index.BinaryDocValues;
 import org.apache.lucene.index.DocsWithFieldSet;
+import org.apache.lucene.index.ByteVectorValues;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.SegmentReader;
 import org.apache.lucene.index.VectorEncoding;
@@ -303,6 +304,65 @@ public class KNNVectorValuesFactoryTests extends KNNTestCase {
         Mockito.when(nativeReader.getNativeIndexFloatVectorValues(FIELD_NAME)).thenReturn(null);
 
         assertNull(KNNVectorValuesFactory.getNativeIndexVectorValues(mockFloatFieldInfo(), mockSegmentReader(nativeReader)));
+    }
+
+    @SneakyThrows
+    public void testGetNativeIndexVectorValues_whenByteOrBinaryField_thenReturnsNativeIndexByteVectors() {
+        for (final VectorDataType dataType : List.of(VectorDataType.BYTE, VectorDataType.BINARY)) {
+            final NativeEngines990KnnVectorsReader nativeReader = Mockito.mock(NativeEngines990KnnVectorsReader.class);
+            final FieldInfo fieldInfo = mockFieldInfo(VectorEncoding.BYTE, dataType);
+            Mockito.when(nativeReader.getNativeIndexByteVectorValues(FIELD_NAME))
+                .thenReturn(ByteVectorValues.fromBytes(List.of(new byte[] { 1, 2 }), 2));
+
+            final KNNVectorValues<byte[]> values = KNNVectorValuesFactory.getNativeIndexVectorValues(
+                fieldInfo,
+                mockSegmentReader(nativeReader)
+            );
+
+            assertNotNull(dataType.toString(), values);
+            assertEquals(dataType.toString(), 0, values.nextDoc());
+            assertArrayEquals(dataType.toString(), new byte[] { 1, 2 }, values.getVector());
+            Mockito.verify(nativeReader, never()).getNativeIndexFloatVectorValues(FIELD_NAME);
+        }
+    }
+
+    @SneakyThrows
+    public void testGetNativeIndexVectorValues_whenHalfFloatField_thenReturnsNativeIndexFloatVectors() {
+        final NativeEngines990KnnVectorsReader nativeReader = Mockito.mock(NativeEngines990KnnVectorsReader.class);
+        final FieldInfo fieldInfo = mockFieldInfo(VectorEncoding.FLOAT32, VectorDataType.HALF_FLOAT);
+        Mockito.when(nativeReader.getNativeIndexFloatVectorValues(FIELD_NAME))
+            .thenReturn(FloatVectorValues.fromFloats(List.of(new float[] { 1.0f, 2.0f }), 2));
+
+        final KNNVectorValues<float[]> values = KNNVectorValuesFactory.getNativeIndexVectorValues(
+            fieldInfo,
+            mockSegmentReader(nativeReader)
+        );
+
+        assertTrue(values instanceof KNNHalfFloatVectorValues);
+        assertEquals(0, values.nextDoc());
+        assertArrayEquals(new float[] { 1.0f, 2.0f }, values.getVector(), 0.0f);
+    }
+
+    @SneakyThrows
+    public void testGetNativeIndexVectorValues_whenByteFieldHasNoNativeIndexVectors_thenNull() {
+        final NativeEngines990KnnVectorsReader nativeReader = Mockito.mock(NativeEngines990KnnVectorsReader.class);
+        Mockito.when(nativeReader.getNativeIndexByteVectorValues(FIELD_NAME)).thenReturn(null);
+
+        assertNull(
+            KNNVectorValuesFactory.getNativeIndexVectorValues(
+                mockFieldInfo(VectorEncoding.BYTE, VectorDataType.BYTE),
+                mockSegmentReader(nativeReader)
+            )
+        );
+    }
+
+    private static FieldInfo mockFieldInfo(final VectorEncoding encoding, final VectorDataType dataType) {
+        final FieldInfo fieldInfo = Mockito.mock(FieldInfo.class);
+        Mockito.when(fieldInfo.getName()).thenReturn(FIELD_NAME);
+        Mockito.when(fieldInfo.hasVectorValues()).thenReturn(true);
+        Mockito.when(fieldInfo.getVectorEncoding()).thenReturn(encoding);
+        Mockito.when(fieldInfo.getAttribute(KNNConstants.VECTOR_DATA_TYPE_FIELD)).thenReturn(dataType.getValue());
+        return fieldInfo;
     }
 
     private static FieldInfo mockFloatFieldInfo() {

@@ -355,6 +355,129 @@ public abstract class AbstractMemoryOptimizedKnnSearchIT extends KNNRestTestCase
         checkOffheapNotLoaded();
     }
 
+    /**
+     * Filtered exact search on segments that have a native engine index (the HNSW graph is built). The filtered exact search
+     * threshold is set above the number of documents, so every filtered query is answered with exact search up front.
+     * With memory-optimized search, exact search scores the vectors stored in the native engine index file; without it,
+     * the flat vectors. Both must return exactly the brute force top-k with the brute force scores.
+     *
+     * @param relativeTolerance allowed relative score error, see {@link Documents#validateExactSearchResponse}
+     */
+    protected void doTestFilteredExactSearch(
+        final VectorDataType dataType,
+        final String methodParams,
+        final SpaceType spaceType,
+        final float relativeTolerance
+    ) {
+        final CompressionLevel compressionLevel = defaultCompressionLevel(dataType, methodParams);
+        final String nonNestedMapping = new NonNestedNMappingSchema().knnFieldName(KNN_FIELD_NAME)
+            .dimension(DIMENSIONS)
+            .dataType(dataType)
+            .mode(Mode.NOT_CONFIGURED)
+            .compressionLevel(compressionLevel)
+            .methodParamString(methodParams)
+            .spaceType(spaceType)
+            .filterFieldName(FILTER_FIELD_NAME)
+            .idFieldName(ID_FIELD_NAME)
+            .createString();
+        final String nestedMapping = new NestedMappingSchema().nestedFieldName(NESTED_FIELD_NAME)
+            .knnFieldName(KNN_FIELD_NAME)
+            .dimension(DIMENSIONS)
+            .dataType(dataType)
+            .mode(Mode.NOT_CONFIGURED)
+            .compressionLevel(compressionLevel)
+            .methodParamString(methodParams)
+            .filterFieldName(FILTER_FIELD_NAME)
+            .spaceType(spaceType)
+            .idFieldName(ID_FIELD_NAME)
+            .createString();
+        final Consumer<Settings.Builder> exactSearchFirst = settings -> settings.put(
+            ADVANCED_FILTERED_EXACT_SEARCH_THRESHOLD,
+            NUM_DOCUMENTS * 10
+        );
+
+        for (final boolean enableMemoryOptimizedSearch : List.of(true, false)) {
+            final Schema nonNested = new Schema(nonNestedMapping, dataType, Mode.NOT_CONFIGURED, exactSearchFirst);
+            doFilteredExactSearchTest(nonNested, IndexingType.DENSE, spaceType, enableMemoryOptimizedSearch, relativeTolerance);
+            doFilteredExactSearchTest(nonNested, IndexingType.SPARSE, spaceType, enableMemoryOptimizedSearch, relativeTolerance);
+
+            final Schema nested = new Schema(nestedMapping, dataType, Mode.NOT_CONFIGURED, exactSearchFirst);
+            doFilteredExactSearchTest(nested, IndexingType.DENSE_NESTED, spaceType, enableMemoryOptimizedSearch, relativeTolerance);
+            doFilteredExactSearchTest(nested, IndexingType.SPARSE_NESTED, spaceType, enableMemoryOptimizedSearch, relativeTolerance);
+        }
+    }
+
+    @SneakyThrows
+    private void doFilteredExactSearchTest(
+        final Schema schema,
+        final IndexingType indexingType,
+        final SpaceType spaceType,
+        final boolean enableMemoryOptimizedSearch,
+        final float relativeTolerance
+    ) {
+        log.info(
+            "Filtered exact search, data_type={}, indexing_type={}, space_type={}, memory_optimized_search={}",
+            schema.vectorDataType,
+            indexingType,
+            spaceType,
+            enableMemoryOptimizedSearch
+        );
+        createKnnHnswIndex(schema.mapping, enableMemoryOptimizedSearch, schema.additionalSettings);
+
+        final Documents generated = DocumentsGenerator.create(indexingType, schema.vectorDataType, NUM_DOCUMENTS).generate();
+        final List<String> docStrings = generated.getDocuments();
+        for (int i = 0; i < docStrings.size(); ++i) {
+            addKnnDoc(INDEX_NAME, Integer.toString(i), docStrings.get(i));
+        }
+        flushIndex(INDEX_NAME);
+        refreshIndex(INDEX_NAME);
+        // half_float fields store fp16, so score the brute force answer on fp16 rounded documents.
+        final Documents documents = schema.vectorDataType == VectorDataType.HALF_FLOAT
+            ? generated.withVectorsRoundedToFloat16()
+            : generated;
+
+        final Object queryVector;
+        final Object requestVector;
+        if (schema.vectorDataType == VectorDataType.FLOAT || schema.vectorDataType == VectorDataType.HALF_FLOAT) {
+            queryVector = requestVector = SearchTestHelper.generateOneSingleFloatVector(
+                DIMENSIONS,
+                MIN_VECTOR_ELEMENT_VALUE,
+                MAX_VECTOR_ELEMENT_VALUE,
+                false
+            );
+        } else if (schema.vectorDataType == VectorDataType.BYTE) {
+            final byte[] byteQuery = SearchTestHelper.generateOneSingleByteVector(
+                DIMENSIONS,
+                MIN_VECTOR_ELEMENT_VALUE,
+                MAX_VECTOR_ELEMENT_VALUE
+            );
+            queryVector = byteQuery;
+            requestVector = SearchTestHelper.convertToIntArray(byteQuery);
+        } else if (schema.vectorDataType == VectorDataType.BINARY) {
+            final byte[] binaryQuery = SearchTestHelper.generateOneSingleBinaryVector(DIMENSIONS);
+            queryVector = binaryQuery;
+            requestVector = SearchTestHelper.convertToIntArray(binaryQuery);
+        } else {
+            throw new AssertionError();
+        }
+        // topK = 0 keeps the brute force score of every filtered document.
+        documents.prepareAnswerSet(queryVector, spaceType.getKnnVectorSimilarityFunction(), true, false, 0);
+
+        // k = TOP_K: the top of the filtered documents. k = NUM_DOCUMENTS: every filtered document.
+        for (final boolean allFilteredDocs : List.of(false, true)) {
+            final List<Documents.Result> results = indexingType.isNested()
+                ? doNestedQuery(requestVector, allFilteredDocs, true)
+                : doQuery(requestVector, allFilteredDocs, true, false, Optional.empty());
+            documents.validateExactSearchResponse(results, allFilteredDocs ? NUM_DOCUMENTS : TOP_K, relativeTolerance);
+        }
+
+        if (enableMemoryOptimizedSearch) {
+            // Exact search with memory-optimized search must not load the native index into memory.
+            checkOffheapNotLoaded();
+        }
+        deleteKNNIndex(INDEX_NAME);
+    }
+
     @SneakyThrows
     private void checkOffheapNotLoaded() {
         log.info("Checking whether off-heap was not used.");

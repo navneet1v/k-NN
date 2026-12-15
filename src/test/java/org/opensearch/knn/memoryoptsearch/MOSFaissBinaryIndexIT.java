@@ -25,4 +25,8 @@ public class MOSFaissBinaryIndexIT extends AbstractMemoryOptimizedKnnSearchIT {
         doTestNonNestedIndex(VectorDataType.BINARY, EMPTY_PARAMS, false, SpaceType.HAMMING, NO_BUILD_HNSW);
         doTestNestedIndex(VectorDataType.BINARY, EMPTY_PARAMS, SpaceType.HAMMING, NO_BUILD_HNSW);
     }
+
+    public void testFilteredExactSearchWithHamming() {
+        doTestFilteredExactSearch(VectorDataType.BINARY, EMPTY_PARAMS, SpaceType.HAMMING, 1e-6f);
+    }
 }

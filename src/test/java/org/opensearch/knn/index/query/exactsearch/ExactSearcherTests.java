@@ -206,6 +206,123 @@ public class ExactSearcherTests extends KNNTestCase {
         assertEquals(SpaceType.L2.getKnnVectorSimilarityFunction().compare(queryVector, flatVector), docs.scoreDocs[0].score, 1e-6f);
     }
 
+    @SneakyThrows
+    public void testExactSearch_whenByteOrBinaryMemoryOptimizedFirstPass_thenScoresNativeIndexVectors() {
+        for (final VectorDataType dataType : List.of(VectorDataType.BYTE, VectorDataType.BINARY)) {
+            final byte[] query = new byte[] { 1, 2, 3 };
+            final byte[] flat = new byte[] { 4, 5, 6 };
+            final byte[] nativeIndex = new byte[] { 1, 2, 7 };
+
+            final TopDocs docs = searchByteWithNativeIndexVectors(dataType, query, flat, nativeIndex, true, true);
+
+            assertEquals(dataType.toString(), 1, docs.scoreDocs.length);
+            assertEquals(dataType.toString(), expectedByteScore(dataType, query, nativeIndex), docs.scoreDocs[0].score, 1e-6f);
+        }
+    }
+
+    @SneakyThrows
+    public void testExactSearch_whenByteOrBinaryNotMemoryOptimized_thenScoresFlatVectors() {
+        for (final VectorDataType dataType : List.of(VectorDataType.BYTE, VectorDataType.BINARY)) {
+            final byte[] query = new byte[] { 1, 2, 3 };
+            final byte[] flat = new byte[] { 4, 5, 6 };
+
+            final TopDocs docs = searchByteWithNativeIndexVectors(dataType, query, flat, new byte[] { 1, 2, 7 }, false, true);
+
+            assertEquals(dataType.toString(), 1, docs.scoreDocs.length);
+            assertEquals(dataType.toString(), expectedByteScore(dataType, query, flat), docs.scoreDocs[0].score, 1e-6f);
+        }
+    }
+
+    @SneakyThrows
+    public void testExactSearch_whenByteOrBinaryRescoring_thenScoresFlatVectors() {
+        for (final VectorDataType dataType : List.of(VectorDataType.BYTE, VectorDataType.BINARY)) {
+            final byte[] query = new byte[] { 1, 2, 3 };
+            final byte[] flat = new byte[] { 4, 5, 6 };
+
+            final TopDocs docs = searchByteWithNativeIndexVectors(dataType, query, flat, new byte[] { 1, 2, 7 }, true, false);
+
+            assertEquals(dataType.toString(), 1, docs.scoreDocs.length);
+            assertEquals(dataType.toString(), expectedByteScore(dataType, query, flat), docs.scoreDocs[0].score, 1e-6f);
+        }
+    }
+
+    @SneakyThrows
+    public void testExactSearch_whenByteOrBinaryNativeIndexVectorsUnavailable_thenScoresFlatVectors() {
+        for (final VectorDataType dataType : List.of(VectorDataType.BYTE, VectorDataType.BINARY)) {
+            final byte[] query = new byte[] { 1, 2, 3 };
+            final byte[] flat = new byte[] { 4, 5, 6 };
+
+            final TopDocs docs = searchByteWithNativeIndexVectors(dataType, query, flat, null, true, true);
+
+            assertEquals(dataType.toString(), 1, docs.scoreDocs.length);
+            assertEquals(dataType.toString(), expectedByteScore(dataType, query, flat), docs.scoreDocs[0].score, 1e-6f);
+        }
+    }
+
+    private static SpaceType byteSpaceType(final VectorDataType dataType) {
+        return dataType == VectorDataType.BINARY ? SpaceType.HAMMING : SpaceType.L2;
+    }
+
+    private static float expectedByteScore(final VectorDataType dataType, final byte[] query, final byte[] vector) {
+        return byteSpaceType(dataType).getKnnVectorSimilarityFunction().compare(query, vector);
+    }
+
+    private static KNNVectorValues<byte[]> byteVectorValues(final VectorDataType dataType, final byte[] vector) {
+        if (dataType == VectorDataType.BINARY) {
+            return TestVectorValues.createKNNBinaryVectorValues(List.of(vector));
+        }
+        return KNNVectorValuesFactory.getVectorValues(
+            VectorDataType.BYTE,
+            new TestVectorValues.PreDefinedByteVectorValues(
+                List.of(vector),
+                SpaceType.L2.getKnnVectorSimilarityFunction().getVectorSimilarityFunction()
+            )
+        );
+    }
+
+    /**
+     * Byte and binary counterpart of {@link #searchWithNativeIndexVectors}: runs an exact search over one document whose
+     * flat vector is {@code flatVector} and whose vector in the native engine index is {@code nativeIndexVector}
+     * ({@code null} when the segment can't provide native index vectors).
+     */
+    @SneakyThrows
+    private TopDocs searchByteWithNativeIndexVectors(
+        final VectorDataType dataType,
+        final byte[] queryVector,
+        final byte[] flatVector,
+        final byte[] nativeIndexVector,
+        final boolean isMemoryOptimizedSearchEnabled,
+        final boolean useQuantizedVectorsForSearch
+    ) {
+        final ExactSearcher.ExactSearcherContext context = ExactSearcher.ExactSearcherContext.builder()
+            .field(FIELD_NAME)
+            .byteQueryVector(queryVector)
+            .matchedDocsIterator(DocIdSetIterator.all(1))
+            .numberOfMatchedDocs(1)
+            .k(10)
+            .isMemoryOptimizedSearchEnabled(isMemoryOptimizedSearchEnabled)
+            .useQuantizedVectorsForSearch(useQuantizedVectorsForSearch)
+            .build();
+        final KNNVectorValues<byte[]> flatValues = byteVectorValues(dataType, flatVector);
+        final KNNVectorValues<byte[]> nativeIndexValues = nativeIndexVector == null ? null : byteVectorValues(dataType, nativeIndexVector);
+        try (MockedStatic<KNNVectorValuesFactory> vectorValuesFactoryMockedStatic = Mockito.mockStatic(KNNVectorValuesFactory.class)) {
+            final LeafReaderContext leafReaderContext = mock(LeafReaderContext.class);
+            final SegmentReader reader = mock(SegmentReader.class);
+            final FieldInfos fieldInfos = mock(FieldInfos.class);
+            final FieldInfo fieldInfo = mock(FieldInfo.class);
+            when(fieldInfo.getAttribute(SPACE_TYPE)).thenReturn(byteSpaceType(dataType).getValue());
+            when(fieldInfo.getAttribute(VECTOR_DATA_TYPE_FIELD)).thenReturn(dataType.getValue());
+            when(reader.getFieldInfos()).thenReturn(fieldInfos);
+            when(fieldInfos.fieldInfo(FIELD_NAME)).thenReturn(fieldInfo);
+            when(leafReaderContext.reader()).thenReturn(reader);
+            vectorValuesFactoryMockedStatic.when(() -> KNNVectorValuesFactory.getVectorValues(fieldInfo, reader)).thenReturn(flatValues);
+            vectorValuesFactoryMockedStatic.when(() -> KNNVectorValuesFactory.getNativeIndexVectorValues(fieldInfo, reader))
+                .thenReturn(nativeIndexValues);
+
+            return new ExactSearcher(null).searchLeaf(leafReaderContext, context);
+        }
+    }
+
     /**
      * Runs an exact search over one document whose flat vector is {@code flatVector} and whose vector in the native engine
      * index is {@code nativeIndexVector} ({@code null} when the segment can't provide native index vectors).

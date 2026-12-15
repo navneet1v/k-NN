@@ -284,6 +284,28 @@ public class NativeEngines990KnnVectorsReader extends AbstractNativeEnginesKnnVe
     }
 
     /**
+     * Returns the byte vectors of the given field (byte or binary data type) as stored in the native engine index, scored
+     * with the memory-optimized searcher's flat vectors scorer, so exact search scores the same vectors as approximate
+     * search instead of reading the flat vectors.
+     *
+     * @param field the vector field name
+     * @return the native index byte vectors, or null if not available (quantized field or no native engine file in the
+     *         segment), in which case callers should use {@link #getByteVectorValues(String)}
+     * @throws IOException if an I/O error occurs
+     */
+    public ByteVectorValues getNativeIndexByteVectorValues(final String field) throws IOException {
+        final FieldInfo fieldInfo = fieldInfos.fieldInfo(field);
+        if (fieldInfo == null
+            || fieldInfo.getVectorEncoding() != VectorEncoding.BYTE
+            || hasQuantizationConfig(fieldInfo)
+            || KNNCodecUtil.getNativeEngineFileFromFieldInfo(fieldInfo, segmentReadState.segmentInfo) == null) {
+            return null;
+        }
+        final VectorSearcher vectorSearcher = loadMemoryOptimizedSearcherIfRequired(fieldInfo);
+        return vectorSearcher != null ? vectorSearcher.getByteVectorValues(flatVectorsReader.getByteVectorValues(field).iterator()) : null;
+    }
+
+    /**
      * Warms up the on-disk data for the given field by loading the HNSW graph and flat vectors
      * into the OS page cache.
      * <p>

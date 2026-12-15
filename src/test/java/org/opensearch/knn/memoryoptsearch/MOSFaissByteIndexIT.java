@@ -34,4 +34,12 @@ public class MOSFaissByteIndexIT extends AbstractMemoryOptimizedKnnSearchIT {
         doTestNonNestedIndex(VectorDataType.BYTE, EMPTY_PARAMS, false, SpaceType.L2, NO_BUILD_HNSW);
         doTestNestedIndex(VectorDataType.BYTE, EMPTY_PARAMS, SpaceType.INNER_PRODUCT, NO_BUILD_HNSW);
     }
+
+    public void testFilteredExactSearchWithL2() {
+        doTestFilteredExactSearch(VectorDataType.BYTE, EMPTY_PARAMS, SpaceType.L2, 1e-6f);
+    }
+
+    public void testFilteredExactSearchWithIP() {
+        doTestFilteredExactSearch(VectorDataType.BYTE, EMPTY_PARAMS, SpaceType.INNER_PRODUCT, 1e-6f);
+    }
 }

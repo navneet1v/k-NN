@@ -167,4 +167,12 @@ public class MOSFaissFloatIndexIT extends AbstractMemoryOptimizedKnnSearchIT {
 
         deleteKNNIndex(indexName);
     }
+
+    public void testFilteredExactSearchWithL2() {
+        doTestFilteredExactSearch(VectorDataType.FLOAT, EMPTY_PARAMS, SpaceType.L2, 1e-5f);
+    }
+
+    public void testFilteredExactSearchWithIP() {
+        doTestFilteredExactSearch(VectorDataType.FLOAT, EMPTY_PARAMS, SpaceType.INNER_PRODUCT, 1e-5f);
+    }
 }

@@ -7,6 +7,11 @@ package org.opensearch.knn.memoryoptsearch;
 
 import org.apache.lucene.codecs.hnsw.FlatVectorsScorer;
 import org.apache.lucene.index.KnnVectorValues;
+import org.opensearch.knn.index.vectorvalues.KNNVectorValuesFactory;
+import org.opensearch.knn.index.vectorvalues.KNNVectorValuesIterator;
+import org.opensearch.knn.index.query.scorers.VectorScorers;
+import org.opensearch.knn.index.query.scorers.VectorScorerMode;
+import org.apache.lucene.index.VectorSimilarityFunction;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.VectorScorer;
 import org.apache.lucene.util.hnsw.RandomVectorScorer;
@@ -186,6 +191,73 @@ public abstract class AbstractFaissCagraHnswIndexTests extends KNNTestCase {
                     approximateSearchScorer.score(iterator.index()),
                     exactSearchScorer.score(),
                     0.0f
+                );
+                ++scored;
+            }
+            assertEquals(TOTAL_NUMBER_OF_VECTORS, scored);
+        });
+    }
+
+    /**
+     * Byte and binary counterpart of {@link #doTestExactSearchVectorsScoreLikeApproximateSearch}. Exact search scores the
+     * byte vectors returned by {@link FaissMemoryOptimizedSearcher#getByteVectorValues} through
+     * {@link VectorScorers#createScorer}, as {@code ExactSearcher} does. Checks that every vector scores exactly as
+     * approximate search scores it, and as a brute force comparison against the decoded vector stored in the index.
+     */
+    protected void doTestExactSearchByteVectorsScoreLikeApproximateSearch(
+        final KNNVectorSimilarityFunction similarityFunction,
+        final SpaceType spaceType,
+        final int queryLength
+    ) {
+        final FieldInfo fieldInfo = Mockito.mock(FieldInfo.class);
+        Mockito.when(fieldInfo.getAttribute(KNNConstants.QFRAMEWORK_CONFIG)).thenReturn(null);
+        Mockito.when(fieldInfo.getAttribute(SPACE_TYPE)).thenReturn(spaceType.getValue());
+        if (spaceType != SpaceType.HAMMING) {
+            Mockito.when(fieldInfo.getVectorSimilarityFunction()).thenReturn(similarityFunction.getVectorSimilarityFunction());
+        }
+        // Hamming doesn't map to a Lucene VectorSimilarityFunction; the Hamming scorer ignores it, as in production.
+        final VectorSimilarityFunction luceneSimilarity = spaceType == SpaceType.HAMMING
+            ? VectorSimilarityFunction.EUCLIDEAN
+            : similarityFunction.getVectorSimilarityFunction();
+        doTestWithIndexInput(input -> {
+            final FaissIndex faissIndex = FaissIndex.load(input);
+            final FlatVectorsScorer flatVectorsScorer = FlatVectorsScorerProvider.getFlatVectorsScorer(
+                fieldInfo,
+                similarityFunction,
+                new NativeEngines990KnnVectorsScorer(FlatVectorScorerUtil.getLucene99FlatVectorsScorer())
+            );
+            final FaissMemoryOptimizedSearcher searcher = new FaissMemoryOptimizedSearcher(input, faissIndex, fieldInfo, flatVectorsScorer);
+            final byte[] query = new byte[queryLength];
+            Randomness.get().nextBytes(query);
+
+            final ByteVectorValues exactSearchValues = searcher.getByteVectorValues(denseIterator(TOTAL_NUMBER_OF_VECTORS));
+            final VectorDataType vectorDataType = spaceType == SpaceType.HAMMING ? VectorDataType.BINARY : VectorDataType.BYTE;
+            final VectorScorer exactSearchScorer = VectorScorers.createScorer(
+                (KNNVectorValuesIterator.DocIdsIteratorValues) KNNVectorValuesFactory.getVectorValues(vectorDataType, exactSearchValues)
+                    .getVectorValuesIterator(),
+                query,
+                VectorScorerMode.SCORE,
+                spaceType,
+                fieldInfo
+            );
+            final ByteVectorValues indexValues = faissIndex.getByteValues(input.clone());
+            final RandomVectorScorer approximateSearchScorer = flatVectorsScorer.getRandomVectorScorer(
+                luceneSimilarity,
+                indexValues,
+                query
+            );
+
+            final KnnVectorValues.DocIndexIterator iterator = (KnnVectorValues.DocIndexIterator) exactSearchScorer.iterator();
+            int scored = 0;
+            for (int doc = iterator.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = iterator.nextDoc()) {
+                final int ord = iterator.index();
+                final float exactSearchScore = exactSearchScorer.score();
+                assertEquals("approximate search score of vector " + ord, approximateSearchScorer.score(ord), exactSearchScore, 0.0f);
+                assertEquals(
+                    "brute force score of vector " + ord,
+                    similarityFunction.compare(query, indexValues.vectorValue(ord)),
+                    exactSearchScore,
+                    1e-6f
                 );
                 ++scored;
             }

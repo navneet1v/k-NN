@@ -6,6 +6,7 @@
 package org.opensearch.knn.memoryoptsearch;
 
 import org.opensearch.knn.index.KNNVectorSimilarityFunction;
+import org.opensearch.knn.index.SpaceType;
 import org.opensearch.knn.index.VectorDataType;
 
 public class FaissCagra2HnswBinaryIndexTests extends AbstractFaissCagraHnswIndexTests {
@@ -16,6 +17,11 @@ public class FaissCagra2HnswBinaryIndexTests extends AbstractFaissCagraHnswIndex
 
         // ANN search test
         doTestKNNSearch(false, VectorDataType.BINARY, KNNVectorSimilarityFunction.HAMMING);
+    }
+
+    public void testExactSearchVectorsScoreLikeApproximateSearch() {
+        // 768 bits per vector = 96 bytes
+        doTestExactSearchByteVectorsScoreLikeApproximateSearch(KNNVectorSimilarityFunction.HAMMING, SpaceType.HAMMING, 96);
     }
 
     public void testLoadVectors() {
