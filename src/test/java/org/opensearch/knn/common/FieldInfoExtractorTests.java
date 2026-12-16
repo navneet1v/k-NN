@@ -118,6 +118,37 @@ public class FieldInfoExtractorTests extends KNNTestCase {
         Assert.assertEquals(fieldInfo, FieldInfoExtractor.getFieldInfo(leafReader, "valid"));
     }
 
+    public void testIsFP16ClipEnabled_whenEncoderClipSet_thenReturnsClip() {
+        final String parameters = "{\"index_description\":\"HNSW16,SQfp16\",\"spaceType\":\"l2\",\"name\":\"hnsw\","
+            + "\"data_type\":\"float\",\"parameters\":{\"ef_search\":100,\"ef_construction\":100,\"m\":16,"
+            + "\"encoder\":{\"name\":\"sq\",\"parameters\":{\"bits\":16,\"type\":\"fp16\",\"clip\":%s}}}}";
+        Assert.assertTrue(FieldInfoExtractor.isFP16ClipEnabled(fieldInfoWithParameters(String.format(parameters, "true"))));
+        Assert.assertFalse(FieldInfoExtractor.isFP16ClipEnabled(fieldInfoWithParameters(String.format(parameters, "false"))));
+    }
+
+    public void testIsFP16ClipEnabled_whenNoEncoderOrNoParameters_thenFalse() {
+        Assert.assertFalse(
+            FieldInfoExtractor.isFP16ClipEnabled(
+                fieldInfoWithParameters(
+                    "{\"index_description\":\"HNSW16,Flat\",\"spaceType\":\"l2\",\"name\":\"hnsw\","
+                        + "\"parameters\":{\"ef_search\":100,\"ef_construction\":100,\"m\":16}}"
+                )
+            )
+        );
+        Assert.assertFalse(FieldInfoExtractor.isFP16ClipEnabled(fieldInfoWithParameters(null)));
+    }
+
+    public void testIsFP16ClipEnabled_whenParametersMalformed_thenTrue() {
+        Assert.assertTrue(FieldInfoExtractor.isFP16ClipEnabled(fieldInfoWithParameters("{not json")));
+        Assert.assertTrue(FieldInfoExtractor.isFP16ClipEnabled(fieldInfoWithParameters("[1, 2]")));
+    }
+
+    private static FieldInfo fieldInfoWithParameters(final String parameters) {
+        final FieldInfo fieldInfo = Mockito.mock(FieldInfo.class);
+        Mockito.when(fieldInfo.getAttribute(KNNConstants.PARAMETERS)).thenReturn(parameters);
+        return fieldInfo;
+    }
+
     public void testIsSQField_whenAttributePresent_thenTrue() {
         FieldInfo fieldInfo = Mockito.mock(FieldInfo.class);
         Mockito.when(fieldInfo.getAttribute(KNNConstants.SQ_CONFIG)).thenReturn("bits=1");

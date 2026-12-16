@@ -6,10 +6,17 @@
 package org.opensearch.knn.common;
 
 import lombok.experimental.UtilityClass;
+import lombok.extern.log4j.Log4j2;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.VectorEncoding;
+import org.opensearch.common.xcontent.XContentHelper;
+import org.opensearch.core.common.bytes.BytesArray;
+import org.opensearch.core.xcontent.DeprecationHandler;
+import org.opensearch.core.xcontent.MediaTypeRegistry;
+import org.opensearch.core.xcontent.NamedXContentRegistry;
+import org.opensearch.core.xcontent.XContentParser;
 import org.opensearch.common.Nullable;
 import org.opensearch.index.mapper.MappedFieldType;
 import org.opensearch.index.mapper.MapperService;
@@ -33,13 +40,16 @@ import org.opensearch.knn.index.engine.qframe.QuantizationConfigParser;
 import static org.opensearch.knn.common.KNNConstants.QFRAMEWORK_CONFIG;
 import org.opensearch.knn.indices.ModelDao;
 
+import java.io.IOException;
 import java.util.Locale;
+import java.util.Map;
 
 import static org.opensearch.knn.common.KNNConstants.SPACE_TYPE;
 
 /**
  * A utility class to extract information from FieldInfo and also provides utility functions to extract fieldInfo
  */
+@Log4j2
 @UtilityClass
 public class FieldInfoExtractor {
 
@@ -122,6 +132,47 @@ public class FieldInfoExtractor {
         final MappedFieldType fieldType = mapperService.fieldType(fieldInfo.getName());
         return fieldType instanceof KNNVectorFieldType knnFieldType
             && MemoryOptimizedSearchSupportSpec.isSupportedFieldType(knnFieldType, indexName);
+    }
+
+    /**
+     * Whether the field has an fp16 {@code sq} encoder with {@code clip} enabled, read from the library parameters the mapper
+     * stores in the {@link KNNConstants#PARAMETERS} attribute. This runs while the segment is opened, so an attribute that
+     * can't be parsed is logged and treated as clip enabled, which makes derived source keep reading the flat vectors.
+     *
+     * @param fieldInfo {@link FieldInfo}
+     * @return {@code true} if the encoder of the field clips its vectors to the fp16 range, or if the attribute can't be parsed
+     */
+    @SuppressWarnings("unchecked")
+    public static boolean isFP16ClipEnabled(final FieldInfo fieldInfo) {
+        final String parameters = fieldInfo.getAttribute(KNNConstants.PARAMETERS);
+        if (StringUtils.isEmpty(parameters)) {
+            return false;
+        }
+        final Map<String, Object> libraryParameters;
+        try (
+            XContentParser parser = XContentHelper.createParser(
+                NamedXContentRegistry.EMPTY,
+                DeprecationHandler.THROW_UNSUPPORTED_OPERATION,
+                new BytesArray(parameters),
+                MediaTypeRegistry.getDefaultMediaType()
+            )
+        ) {
+            libraryParameters = parser.map();
+        } catch (IOException | RuntimeException e) {
+            log.warn(
+                "Unable to parse the [{}] attribute of field [{}], treating clip as enabled",
+                KNNConstants.PARAMETERS,
+                fieldInfo.getName(),
+                e
+            );
+            return true;
+        }
+        if (libraryParameters.get(KNNConstants.PARAMETERS) instanceof Map<?, ?> methodParameters
+            && methodParameters.get(KNNConstants.METHOD_ENCODER_PARAMETER) instanceof Map<?, ?> encoder
+            && encoder.get(KNNConstants.PARAMETERS) instanceof Map<?, ?> encoderParameters) {
+            return Boolean.TRUE.equals(encoderParameters.get(KNNConstants.FAISS_SQ_CLIP));
+        }
+        return false;
     }
 
     /**

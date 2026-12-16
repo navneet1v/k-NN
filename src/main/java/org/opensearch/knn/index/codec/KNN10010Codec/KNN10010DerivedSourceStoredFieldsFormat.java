@@ -26,8 +26,6 @@ import org.opensearch.knn.index.codec.derivedsource.DerivedFieldInfo;
 import org.opensearch.knn.index.codec.derivedsource.DerivedSourceReaders;
 import org.opensearch.knn.index.codec.derivedsource.DerivedSourceReadersSupplier;
 import org.opensearch.knn.index.codec.derivedsource.DerivedSourceSegmentAttributeParser;
-import org.opensearch.knn.index.engine.faiss.FaissFP16Util;
-import org.opensearch.knn.index.mapper.KNNVectorFieldType;
 import org.opensearch.knn.index.util.IndexUtil;
 
 import java.io.IOException;
@@ -94,24 +92,13 @@ public class KNN10010DerivedSourceStoredFieldsFormat extends StoredFieldsFormat 
     }
 
     /**
-     * With memory-optimized search, approximate search keeps the native engine index file in the page cache, so derived source
-     * reads the vectors from it instead of from the flat vectors, which nothing else reads on those nodes. Fields with an fp16
-     * encoder that clips to the fp16 range keep reading the flat vectors.
+     * Derived source reads the vectors from the native engine index file instead of the flat vectors, except for fields with an
+     * fp16 encoder that clips to the fp16 range, which keep reading the flat vectors. Native engine readers that can't serve a
+     * field's vectors (see {@code NativeEngines990KnnVectorsReader#getNativeIndexSourceFloatVectorValues}) fall back to the flat
+     * vectors.
      */
-    private boolean useNativeIndexVectors(final FieldInfo fieldInfo) {
-        return mapperService != null
-            && FieldInfoExtractor.isMemoryOptimizedSearchField(fieldInfo, mapperService, mapperService.index().getName())
-            && isFP16ClipEnabled(fieldInfo) == false;
-    }
-
-    private boolean isFP16ClipEnabled(final FieldInfo fieldInfo) {
-        if (mapperService.fieldType(fieldInfo.getName()) instanceof KNNVectorFieldType knnFieldType) {
-            return knnFieldType.getKnnMappingConfig()
-                .getKnnMethodContext()
-                .map(methodContext -> FaissFP16Util.isFaissSQClipToFP16RangeEnabled(methodContext.getMethodComponentContext()))
-                .orElse(false);
-        }
-        return false;
+    private static boolean useNativeIndexVectors(final FieldInfo fieldInfo) {
+        return FieldInfoExtractor.isFP16ClipEnabled(fieldInfo) == false;
     }
 
     @VisibleForTesting

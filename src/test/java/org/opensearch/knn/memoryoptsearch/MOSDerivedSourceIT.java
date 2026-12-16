@@ -27,10 +27,10 @@ import static org.opensearch.knn.index.KNNSettings.KNN_INDEX;
 import static org.opensearch.knn.index.KNNSettings.MEMORY_OPTIMIZED_KNN_SEARCH_MODE;
 
 /**
- * Derived source for float fields stored in a FAISS index. With memory-optimized search, the vectors put back in
- * {@code _source} are read from the FAISS file: exactly the indexed values for fp32 storage (no compression), and the indexed
- * values rounded to fp16 for 2x compression. Without memory-optimized search, they are read from the flat vectors, which hold
- * the indexed values. An fp16 {@code sq} encoder with {@code clip} enabled also reads the flat vectors.
+ * Derived source for float fields stored in a FAISS index. The vectors put back in {@code _source} are read from the FAISS
+ * file, with or without memory-optimized search: exactly the indexed values for fp32 storage (no compression), and the indexed
+ * values rounded to fp16 for 2x compression. An fp16 {@code sq} encoder with {@code clip} enabled reads the flat vectors, which
+ * hold the indexed values.
  */
 @Log4j2
 public class MOSDerivedSourceIT extends KNNRestTestCase {
@@ -55,9 +55,9 @@ public class MOSDerivedSourceIT extends KNNRestTestCase {
         doTest("2x", true, true, true);
     }
 
-    public void testFloat16Compression_withoutMemoryOptimizedSearch_thenOriginalVectors() {
-        doTest("2x", false, false, false);
-        doTest("2x", false, true, false);
+    public void testFloat16Compression_withoutMemoryOptimizedSearch_thenFloat16RoundedVectors() {
+        doTest("2x", false, false, true);
+        doTest("2x", false, true, true);
     }
 
     public void testFloat16EncoderWithoutClip_withMemoryOptimizedSearch_thenFloat16RoundedVectors() {
@@ -170,6 +170,29 @@ public class MOSDerivedSourceIT extends KNNRestTestCase {
         for (int i = 0; i < expectedVectors.size(); i++) {
             final float[] expected = expectFloat16Rounding ? roundToFloat16(expectedVectors.get(i)) : expectedVectors.get(i);
             assertArrayEquals("vector " + i + " of updated doc", expected, actualVectors.get(i), 0.0f);
+        }
+
+        // Reopening the index opens new segment readers, so a GET of every document derives its source from scratch.
+        closeKNNIndex(INDEX_NAME);
+        final Request open = new Request("POST", "/" + INDEX_NAME + "/_open");
+        open.addParameter("wait_for_active_shards", "1");
+        assertOK(client().performRequest(open));
+        final Request health = new Request("GET", "/_cluster/health/" + INDEX_NAME);
+        health.addParameter("wait_for_status", "green");
+        assertOK(client().performRequest(health));
+        for (int doc = 0; doc < NUM_DOCS; doc++) {
+            final String id = Integer.toString(doc);
+            final List<float[]> expected = indexed.get(id);
+            final List<float[]> actual = vectorsOf(getDocSource(id), nested);
+            if (expected == null) {
+                assertTrue("doc " + id + " has no vector after reopen", actual.isEmpty());
+                continue;
+            }
+            assertEquals("number of vectors of doc " + id + " after reopen", expected.size(), actual.size());
+            for (int i = 0; i < expected.size(); i++) {
+                final float[] expectedVector = expectFloat16Rounding ? roundToFloat16(expected.get(i)) : expected.get(i);
+                assertArrayEquals("vector " + i + " of doc " + id + " after reopen", expectedVector, actual.get(i), 0.0f);
+            }
         }
         deleteKNNIndex(INDEX_NAME);
     }
